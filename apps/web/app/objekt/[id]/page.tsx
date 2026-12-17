@@ -84,7 +84,10 @@ export default function ObjektSeite({ params }: { params: { id: string } }) {
   // Ergebnisse vom Server (Experten, Unterlagen) übernehmen, ohne Eingaben zu überschreiben, die während des Laufs gemacht wurden
   const neuVomServer = (x: Objektdatensatz) => {
     const cur = aktuell.current;
-    const m: Objektdatensatz = cur ? { ...x, objekt: cur.objekt, szenario: cur.szenario, module: cur.module, status: cur.status, anlageprofilId: cur.anlageprofilId, expose: cur.expose, besucht: { ...(x.besucht ?? {}), ...(cur.besucht ?? {}) } } : x;
+    // Eckdaten, die der Server aus einem Exposé in leere Felder übernommen hat, nicht mit dem lokalen Stand überschreiben
+    const objekt = cur ? { ...cur.objekt } : x.objekt;
+    if (cur) for (const k of ["kaufpreis", "wohnflaeche", "miete", "baujahr"] as const) if (!objekt[k] && x.objekt[k]) objekt[k] = x.objekt[k];
+    const m: Objektdatensatz = cur ? { ...x, objekt, szenario: cur.szenario, module: cur.module, status: cur.status, anlageprofilId: cur.anlageprofilId, expose: cur.expose, besucht: { ...(x.besucht ?? {}), ...(cur.besucht ?? {}) } } : x;
     aktuell.current = m; setO(m); setzeObjekt(m);
   };
   const b = a.bewertung;

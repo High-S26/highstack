@@ -137,3 +137,11 @@ describe("Nachtest Welle 3: Erkennung", async () => {
     expect(f.stellplaetze?.[0]).toMatchObject({ art: "tiefgarage", preis: "separat", kaufpreis: 18000 });
   });
 });
+
+describe("Kaufpreis in weiteren Schreibweisen", () => {
+  const kp = (t: string) => musterErkennung(t).felder.kaufpreis;
+  it.each([["Kaufpreis: 289 000 €", 289000], ["Kaufpreis: 289\u202f000 €", 289000], ["Kaufpreis: 289.000.- €", 289000], ["Kaufpreis: 289T€", 289000], ["K a u f p r e i s 289.000 €", 289000]])("%s", (t, v) => expect(kp(t)).toBe(v));
+  it("Tabellen-Exposé: Bezeichnungen und Werte in getrennten Spalten", () => {
+    expect(kp("Kaufpreis\nWohnfläche\nZimmer\nBaujahr\nHausgeld\nProvision\nZustand\nHeizung\nEnergieausweis\nVerfügbar ab\n75,4 m²\n3\n1972\n310 €\n3,57 %\ngepflegt\nZentral\nVerbrauch\nsofort\n289.000 €")).toBe(289000);
+  });
+});

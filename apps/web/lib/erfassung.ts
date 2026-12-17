@@ -41,12 +41,13 @@ export function betragNach(text: string, bezeichnung: RegExp, weite = 90): numbe
   const re = new RegExp(bezeichnung.source, "gi"); let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const rest = text.slice(m.index + m[0].length, m.index + m[0].length + weite);
-    const geld = /(€|EUR|Euro)?\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)(\s*,-)?\s*(€|EUR|Euro)?/gi; let g: RegExpExecArray | null;
+    // Tausender mit Punkt oder Leerzeichen („289.000“, „289 000“), Endungen „,-“ / „.-“ / „,--“, Kürzel „T€“ (Tausend)
+    const geld = /(€|EUR|Euro)?\s*(\d{1,3}(?:[.\u00a0\u202f ]\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)(\s*[,.]-{1,2})?\s*(T\s?€|TEUR|€|EUR|Euro)?/gi; let g: RegExpExecArray | null;
     while ((g = geld.exec(rest))) {
       if (!g[2]) { geld.lastIndex++; continue; }
       const vorher = rest.slice(0, g.index);
       if (/[.!?]\s/.test(vorher.replace(/\b(?:inkl|ca|mtl|monatl|zzgl|bzw|lt|gem|ggf|z\.\s?B)\./gi, ""))) break; // nächster Satz
-      if (g[1] || g[4] || g[3]) { const n = zahl(g[2]); if (n) return n; }
+      if (g[1] || g[4] || g[3]) { const n = zahl(g[2]); if (n) return /^T/i.test(g[4] ?? "") ? n * 1000 : n; }
     }
   }
   return null;
@@ -86,7 +87,15 @@ export function musterErkennung(text: string, titel?: string): Erfassung {
   // „1,25 Mio. €“ / „1,25 Millionen Euro“
   const mio = t.match(/(?:Kauf)?[Pp]reis[^\d\n]{0,20}(\d{1,3}(?:[.,]\d{1,3})?)\s*(?:Mio\.?|Millionen)\s*(?:€|EUR|Euro)?/i);
   const kp = (mio ? Math.round(Number(mio[1]!.replace(",", ".")) * 1_000_000) : null) ?? betragNach(t, /Kaufpreis/) ?? zahl(finde(t, [/([\d.]{6,})\s*(?:€|EUR)\s*Kaufpreis/i, /Preis[^\d€]{0,15}([\d.,]{5,})\s*(?:€|EUR)/i]));
-  if (kp && kp > 10000) f.kaufpreis = Math.round(kp);
+  // Tabellen-Exposés: Bezeichnungen in einer Spalte, Werte in der nächsten (im PDF-Text weit auseinander).
+  // Dann den größten Euro-Betrag in den 500 Zeichen nach „Kaufpreis“ nehmen: der Kaufpreis ist dort fast immer der größte.
+  const kpSpalte = kp && kp > 10000 ? null : (() => {
+    const m = /K\s?a\s?u\s?f\s?p\s?r\s?e\s?i\s?s/i.exec(t); if (!m) return null;
+    const rest = t.slice(m.index, m.index + 500); let best = 0;
+    for (const g of rest.matchAll(/(?:€|EUR)\s*(\d{1,3}(?:[.\u00a0\u202f ]\d{3})+)|(\d{1,3}(?:[.\u00a0\u202f ]\d{3})+)(?:,\d{1,2})?\s*(?:[,.]-{1,2})?\s*(?:€|EUR|Euro)/gi)) { const n = zahl(g[1] ?? g[2]); if (n && n > best) best = n; }
+    return best > 10000 && best < 1e9 ? best : null;
+  })();
+  if (kp && kp > 10000) f.kaufpreis = Math.round(kp); else if (kpSpalte) f.kaufpreis = Math.round(kpSpalte);
   const qm = zahl(finde(t, [/Wohnfl(?:ä|ae)che[^\d]{0,20}([\d.,]+)\s*m/i, /Nutzfl(?:ä|ae)che[^\d]{0,20}([\d.,]+)\s*m/i, /([\d.,]+)\s*m²\s*Wohnfl/i, /ca\.\s*([\d.,]+)\s*m²/i]));
   if (qm && qm > 10 && qm < 20000) f.wohnflaeche = Math.round(qm * 10) / 10;
   const miete = zahl(finde(t, [/(?:Ist-?|Netto-?|Kalt)miete[^\d€]{0,30}([\d.,]+)\s*(?:€|EUR)/i, /Mieteinnahmen[^\d€]{0,30}([\d.,]+)\s*(?:€|EUR)/i]));

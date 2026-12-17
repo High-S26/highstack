@@ -20,8 +20,10 @@ export function Unterlagen({ o, setze, onNeu }: { o: Objektdatensatz; setze: (p:
   const hoch = async (dateien: File[], schluessel?: string) => {
     if (!dateien.length) return; setLaeuft(schluessel ?? "alle"); setMeldung([`${dateien.length === 1 ? "Datei wird" : `${dateien.length} Dateien werden`} gelesen und eingeordnet …`]);
     try {
-      const r = await api.hochladen(o.id, dateien, schluessel); onNeu({ ...o, dokumente: r.dokumente });
-      setMeldung(r.ergebnis.map(x => `${x.datei} → ${x.titel}${x.sicher ? "" : " (bitte prüfen)"}${x.grundriss ? ` · Grundriss auf Seite ${x.grundriss.join(", ")} erkannt` : ""}${x.zeichen || istBild("", x.datei) ? "" : " · kein Text lesbar"}`).concat((r.abgelehnt ?? []).map(x => `${x.datei}: nicht übernommen (${x.grund})`)));
+      const r = await api.hochladen(o.id, dateien, schluessel); onNeu({ ...o, dokumente: r.dokumente, ...(r.objekt ? { objekt: r.objekt } : {}) });
+      const eur = (n: number) => n.toLocaleString("de-DE") + " €";
+      const ue = Object.entries(r.uebernommen ?? {}).map(([k, v]) => k === "kaufpreis" ? `Kaufpreis ${eur(v)}` : k === "wohnflaeche" ? `Wohnfläche ${v.toLocaleString("de-DE")} m²` : k === "miete" ? `Kaltmiete ${eur(v)}/Monat` : `Baujahr ${v}`);
+      setMeldung((ue.length ? [`✓ Aus dem Exposé übernommen: ${ue.join(" · ")}`] : []).concat(r.ergebnis.map(x => `${x.datei} → ${x.titel}${x.sicher ? "" : " (bitte prüfen)"}${x.grundriss ? ` · Grundriss auf Seite ${x.grundriss.join(", ")} erkannt` : ""}${x.zeichen || istBild("", x.datei) ? "" : " · kein Text lesbar"}`).concat((r.abgelehnt ?? []).map(x => `${x.datei}: nicht übernommen (${x.grund})`))));
     } catch (e) { setMeldung([(e as Error).message]); } finally { setLaeuft(null); }
   };
   const status = (k: string, s: Dokument["status"]) => setze({ dokumente: liste.map(({ hinweis: _h, ...d }) => d.schluessel === k ? { ...d, status: s } : d) });

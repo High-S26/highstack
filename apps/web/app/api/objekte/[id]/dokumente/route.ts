@@ -5,6 +5,11 @@ import type { Dokument, Unterlagendatei } from "@/lib/typen";
 import { erkenneArt, grundrissSeiten, mitDateien, textAus } from "@/lib/unterlagen";
 import { typAusInhalt } from "@/lib/dateityp";
 import { textAusBild } from "@/lib/ocr";
+import { musterErkennung } from "@/lib/erfassung";
+import type { Objekt } from "@highstack/engine";
+
+/** Eckdaten, die ein hochgeladenes Exposé in leere Felder eintragen darf (vorhandene Eingaben bleiben unangetastet) */
+const ECKDATEN = ["kaufpreis", "wohnflaeche", "miete", "baujahr"] as const;
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
@@ -29,6 +34,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     d.text = textAus(d);
     if (d.status === "offen" || d.status === "angefordert") d.status = "erhalten";
   };
+  const funde: Partial<Record<typeof ECKDATEN[number], number>> = {};
   const ergebnis: { datei: string; schluessel: string; titel: string; zeichen: number; sicher: boolean; grundriss?: number[] }[] = [];
   // Erst alle Dateien prüfen; gültige werden übernommen, abgewiesene einzeln gemeldet (nichts geht still verloren)
   const abgelehnt: { datei: string; grund: string }[] = []; const gueltig: { f: File; bytes: Uint8Array; typ: NonNullable<ReturnType<typeof typAusInhalt>> }[] = [];
@@ -60,13 +66,16 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     // Grundriss im Exposé oder in anderen PDFs: Seiten zusätzlich verlinken
     const gs = pdf && art.schluessel !== "grundriss" ? grundrissSeiten(seiten) : [];
     if (gs.length) ablegen("grundriss", { id: dateiId, name: f.name, mime, seiten: gs, aus: art.schluessel, erkannt: { sicher: false, grund: `Seite ${gs.join(", ")} sieht nach Grundriss aus` }, am: Date.now() });
+    if (seiten.length) { const m = musterErkennung(seiten.join("\n")).felder; for (const k of ECKDATEN) if (m[k] != null && funde[k] == null) funde[k] = m[k] as number; }
     ergebnis.push({ datei: f.name, schluessel: art.schluessel, titel: titel(art.schluessel), zeichen: text.length, sicher: art.sicher, grundriss: gs.length ? gs : undefined });
   }
   // Texterkennung dauert: frisch laden und nur die Unterlagen setzen, damit Eingaben aus der Zwischenzeit (z. B. Hausgeld) bleiben
   const frisch = (await s.objekt(t, params.id)) ?? o;
   frisch.dokumente = o.dokumente; frisch.geaendert = Date.now();
+  const uebernommen: Partial<Pick<Objekt, typeof ECKDATEN[number]>> = {};
+  for (const k of ECKDATEN) { const v = funde[k]; if (v != null && !frisch.objekt[k]) { frisch.objekt[k] = v; uebernommen[k] = v; } }
   await s.speichereObjekt(t, frisch);
-  return Response.json({ ergebnis, abgelehnt, dokumente: frisch.dokumente });
+  return Response.json({ ergebnis, abgelehnt, dokumente: frisch.dokumente, objekt: frisch.objekt, uebernommen });
 }
 
 /** Datei entfernen: aus allen Punkten (auch verlinkte Grundriss-Seiten) und aus dem Speicher */
