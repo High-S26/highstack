@@ -145,3 +145,12 @@ describe("Kaufpreis in weiteren Schreibweisen", () => {
     expect(kp("Kaufpreis\nWohnfläche\nZimmer\nBaujahr\nHausgeld\nProvision\nZustand\nHeizung\nEnergieausweis\nVerfügbar ab\n75,4 m²\n3\n1972\n310 €\n3,57 %\ngepflegt\nZentral\nVerbrauch\nsofort\n289.000 €")).toBe(289000);
   });
 });
+
+describe("Exposé mit €-Zeichen, das im PDF-Text als „e“ ankommt (echter Fall, Dezember 2026)", () => {
+  const text = `Daten\nWohnfläche ca. 77 m2\nAnzahl Zimmer 2,5\nBefeuerung Fernwärme\nFahrstuhl Personenaufzug\nStellplätze 1 Tiefgaragenstellplatz à 25.000,00 e (Kauf)\nWintergarten Ja\nKaufpreis 326.000,00 e\nProvision 1,79% inklusive 19% Umsatzsteuer\nHausgeld 315 e\nVerfügbar ab Sofort\nDie Wohnung befindet sich im 4. Obergeschoss eines gepflegten Mehrfamilienhauses aus dem Jahre 1972.\nEin besonderes Highlight ist das optional zu erwerbende Sondernutzungsrecht eines Teils der Dachfläche.\n- TG-Stellplatz auf Wunsch zusätzlich erwerbbar / Kaufpreis 25.000,–`;
+  const f = musterErkennung(text).felder;
+  it("Kaufpreis, Hausgeld, Baujahr", () => { expect(f.kaufpreis).toBe(326000); expect(f.hausgeldGesamt).toBe(315); expect(f.baujahr).toBe(1972); });
+  it("Wohnung in einem Mehrfamilienhaus ist eine ETW", () => expect(f.asset).toBe("ETW"));
+  it("Tiefgaragenplatz separat für 25.000 €", () => { expect(f.stellplaetze?.[0]?.preis).toBe("separat"); expect(f.stellplaetze?.[0]?.kaufpreis).toBe(25000); });
+  it("ein „e“ im Fließtext wird nicht zum Betrag", () => expect(musterErkennung("Kaufpreis 289.000 €\n2 Zimmer, Baujahr 1990, Lage e Nähe").felder.kaufpreis).toBe(289000));
+});

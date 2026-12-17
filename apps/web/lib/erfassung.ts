@@ -81,7 +81,8 @@ const KONTAKT = /GmbH|\bAG\b|\bKG\b|Immobilien(?!\w*wohnung)|Makler|\bTel\b\.?|T
 
 /** Ohne KI: typische Angaben aus Exposés per Muster erkennen */
 export function musterErkennung(text: string, titel?: string): Erfassung {
-  const t = text.replace(/ /g, " ");
+  // Manche Exposé-PDFs kodieren das €-Zeichen so, dass im Text nur „e“ ankommt („326.000,00 e“): als € lesen
+  const t = text.replace(/[\u00a0\u202f\u2009]/g, " ").replace(/(\d(?:,\d{2}|,-{1,2})?)( ?)e(?=$|[\s).,;*(])/gm, "$1$2€");
   const f: Partial<Objekt> = {};
   // Kaufpreis: zuerst über die robuste Betragserkennung („289.000,- €“, „EUR 289.000“), sonst die alten Muster
   // „1,25 Mio. €“ / „1,25 Millionen Euro“
@@ -105,7 +106,7 @@ export function musterErkennung(text: string, titel?: string): Erfassung {
   const hg = betragNach(t, /(?:Haus|Wohn)geld/);
   if (hg && hg < 5000) { f.hausgeldGesamt = hg; f.hausgeldNichtUmlagefaehig = nu && nu < hg ? nu : Math.round(hg * 0.4); }
   else if (nu && nu < 3000) f.hausgeldNichtUmlagefaehig = nu;
-  const bj = finde(t, [/Baujahr[^\d]{0,10}(1[89]\d\d|20\d\d)/i]); if (bj) f.baujahr = Number(bj);
+  const bj = finde(t, [/Baujahr[^\d]{0,10}(1[89]\d\d|20\d\d)/i, /(?:aus dem Jahr(?:e)?|(?:erbaut|errichtet|gebaut|fertiggestellt)(?: im Jahr(?:e)?| ca\.?)?)\s+(1[89]\d\d|20\d\d)\b/i]); if (bj) f.baujahr = Number(bj);
   const ek = finde(t, [/Energieeffizienzklasse[^A-H]{0,10}([A-H]\+?)\b/i, /Effizienzklasse[^A-H]{0,10}([A-H]\+?)\b/i]); if (ek) f.energieklasse = ek.toUpperCase();
   // Ort: Postleitzahl mit Ort, aber nicht aus Briefkopf oder Kontaktdaten des Maklers
   const zeilen = t.split("\n"); let bester: { ort: string; punkte: number; pos: number } | null = null;
@@ -121,7 +122,9 @@ export function musterErkennung(text: string, titel?: string): Erfassung {
     const m = treffer.sort((a, b) => (b[3] ? 2 : 0) + (/^in$/i.test(b[1]!) ? 1 : 0) - ((a[3] ? 2 : 0) + (/^in$/i.test(a[1]!) ? 1 : 0)))[0];
     if (m) f.ort = STADTNAMEN.find(n => n.toLowerCase() === m[2]!.toLowerCase())! + (m[3] ?? "");
   }
-  const asset: Assetklasse = /Mehrfamilienhaus|Zinshaus|Wohn- und Geschäftshaus/i.test(t) ? "MFH" : /Einfamilienhaus|Doppelhaush|Reihenhaus|Zweifamilienhaus/i.test(t) ? "EFH/ZFH" : /Gewerbe|Büro|Ladenlokal|Praxis/i.test(t) && !/Wohnung/i.test(t) ? "Gewerbe" : "ETW";
+  // „Wohnung im 4. OG eines Mehrfamilienhauses“ ist eine ETW: Hausgeld, Sondereigentum usw. gibt es nur bei Wohnungseigentum
+  const wohnungseigentum = /Hausgeld|Wohngeld|Eigentumswohnung|Etagenwohnung|Sondereigentum|Sondernutzungsrecht|Teilungserkl|Miteigentumsanteil|\bWEG\b/i.test(t);
+  const asset: Assetklasse = !wohnungseigentum && /Mehrfamilienhaus|Zinshaus|Wohn- und Geschäftshaus/i.test(t) ? "MFH" : /Einfamilienhaus|Doppelhaush|Reihenhaus|Zweifamilienhaus/i.test(t) ? "EFH/ZFH" : /Gewerbe|Büro|Ladenlokal|Praxis/i.test(t) && !/Wohnung/i.test(t) ? "Gewerbe" : "ETW";
   f.asset = asset;
   // Vermietung, Erbbaurecht, Sonderumlage: Verneinungen im selben Satz beachten („unvermietet“, „kein Erbbaurecht“)
   const vermietet = merkmal(t.replace(/\bunvermietet\b/gi, "nicht vermietet"), /\bvermietet\b/i);
@@ -209,15 +212,16 @@ export function stellplatzAusText(t: string, ausschliessen: number[] = []): Stel
   const WORT = /Tiefgarage|Stellplatz|Stellpl(?:ä|ae)tze|Garage|Carport|Parkplatz|Duplex|TG-(?:Stell)?platz/i;
   const saetzeMit = saetze(t).filter(x => WORT.test(x) && !stellplatzVerneint(x));
   if (!saetzeMit.length) return [];
-  const betraege = (x: string) => [...x.matchAll(/(?:€|EUR|Euro)?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?)(?:\s*,-)?\s*(?:€|EUR|Euro)/gi)].map(m => zahl(m[1])).filter((v): v is number => v != null && !ausschliessen.some(a => Math.abs(a - v) < 0.5));
+  // Betrag mit Währung oder mit Strich-Endung („25.000,–“)
+  const betraege = (x: string) => [...x.matchAll(/(?:€|EUR|Euro)?\s*(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?)(?:\s*,[-–]{1,2}\s*(?:€|EUR|Euro)?|\s*(?:€|EUR|Euro))/gi)].map(m => zahl(m[1])).filter((v): v is number => v != null && !ausschliessen.some(a => Math.abs(a - v) < 0.5));
   // bevorzugt der Satz mit eigenem Preis, sonst die erste Erwähnung
   // eigener Preis: „zzgl.“, „Kaufpreis“ … oder ein Betrag direkt am Stellplatzwort („Tiefgaragenstellplatz: 18.000 €“, INV-064)
-  const amWort = (x: string) => /(?:Tiefgarage\w*|Stellpl\w*|Garage|Carport|Duplex\w*|TG-\w*)\s*:?\s*(?:€|EUR)?\s*\d{1,3}(?:\.\d{3})+/i.test(x);
-  const mitPreis = saetzeMit.find(x => (/zzgl\.?|zuzüglich|Kaufpreis|Preis|separat|optional|erworben/i.test(x) || amWort(x)) && betraege(x).some(v => v >= 3000 && v < 150000));
+  const amWort = (x: string) => /(?:Tiefgarage\w*|Stellpl\w*|Garage|Carport|Duplex\w*|TG-\w*)\s*:?\s*(?:à|je|für|zu)?\s*(?:€|EUR)?\s*\d{1,3}(?:\.\d{3})+/i.test(x);
+  const mitPreis = saetzeMit.find(x => (/zzgl\.?|zuzüglich|Kaufpreis|Preis|separat|optional|erworben|erwerbbar|\(Kauf\)/i.test(x) || amWort(x)) && betraege(x).some(v => v >= 3000 && v < 150000));
   const satz = mitPreis ?? saetzeMit[0]!;
   const art = SP_ART.find(([r]) => r.test(satz))?.[1] ?? SP_ART.find(([r]) => saetzeMit.some(x => r.test(x)))?.[1] ?? "aussen";
   const preisZahl = mitPreis ? betraege(mitPreis).find(v => v >= 3000 && v < 150000) ?? null : null;
-  const separat = !!preisZahl || (/zzgl\.?|zuzüglich|optional|separat|kann (?:dazu|zusätzlich) erworben/i.test(satz) && !/inkl\.?|inklusive/i.test(satz));
+  const separat = !!preisZahl || (/zzgl\.?|zuzüglich|optional|separat|zusätzlich (?:zu )?erw(?:orben|erbbar|erben)|kann (?:dazu|zusätzlich) erworben/i.test(satz) && !/inkl\.?|inklusive/i.test(satz));
   const mieteSatz = saetzeMit.find(x => /vermietet|Miete/i.test(x) && !/Haus|Wohngeld|Hausgeld/i.test(x));
   const miete = mieteSatz ? betraege(mieteSatz).find(v => v > 5 && v < 400) ?? null : null;
   return [{ id: `sp-${Math.random().toString(36).slice(2, 8)}`, art, preis: separat ? "separat" : "inklusive", kaufpreis: preisZahl ? Math.round(preisZahl) : null,
